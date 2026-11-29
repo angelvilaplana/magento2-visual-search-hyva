@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+use AngelVilaplana\VisualSearch\ViewModel\SearchPhoto;
+use Hyva\Theme\ViewModel\HyvaCsp;
+use Magento\Framework\Escaper;
+use Magento\Framework\View\Element\Template;
+
+/** @var Template $block */
+/** @var Escaper $escaper */
+/** @var HyvaCsp $hyvaCsp */
+/** @var SearchPhoto $viewModel */
+$viewModel = $block->getData('view_model');
+?>
+<script>
+    function initVisualSearchPhoto() {
+        const STORAGE_KEY = '<?= $escaper->escapeJs($viewModel->getStorageKey()) ?>';
+
+        function readPhoto() {
+            try {
+                return window.sessionStorage.getItem(STORAGE_KEY);
+            } catch (error) {
+                return null;
+            }
+        }
+
+        return {
+            src: '',
+
+            get hasPhoto() {
+                return this.src !== '';
+            },
+
+            init() {
+                const photo = readPhoto();
+
+                if (photo && photo.startsWith('data:image/')) {
+                    this.src = photo;
+                }
+            }
+        };
+    }
+
+    window.addEventListener('alpine:init', () => {
+        Alpine.data('initVisualSearchPhoto', initVisualSearchPhoto);
+    }, {once: true});
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
+<div class="flex items-center gap-3 mb-4" x-data="initVisualSearchPhoto" x-show="hasPhoto" x-cloak>
+    <span class="text-sm text-gray-600"><?= $escaper->escapeHtml(__('Your photo')) ?></span>
+    <img class="size-20 object-cover bg-white border border-gray-300 rounded"
+         alt="<?= $escaper->escapeHtmlAttr(__('Your photo')) ?>"
+         :src="src"
+    >
+</div>

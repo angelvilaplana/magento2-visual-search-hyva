@@ -1,0 +1,282 @@
+<?php
+
+declare(strict_types=1);
+
+use AngelVilaplana\VisualSearch\ViewModel\SearchForm;
+use Hyva\Theme\Model\ViewModelRegistry;
+use Hyva\Theme\ViewModel\HyvaCsp;
+use Hyva\Theme\ViewModel\LucideIcons;
+use Magento\Framework\Escaper;
+use Magento\Framework\View\Element\Template;
+
+/** @var Template $block */
+/** @var Escaper $escaper */
+/** @var ViewModelRegistry $viewModels */
+/** @var HyvaCsp $hyvaCsp */
+/** @var SearchForm $viewModel */
+$viewModel = $block->getData('view_model');
+/** @var LucideIcons $lucideIcons */
+$lucideIcons = $viewModels->require(LucideIcons::class);
+?>
+<script>
+    function initVisualSearchForm() {
+        const SEARCH_URL = '<?= $escaper->escapeJs($viewModel->getSearchUrl()) ?>';
+        const MAX_FILE_SIZE = <?= (int) $viewModel->getMaxFileSize() ?>;
+        const MAX_IMAGE_SIDE = <?= (int) $viewModel->getMaxImageSide() ?>;
+        const PHOTO_STORAGE_KEY_PREFIX = '<?= $escaper->escapeJs($viewModel->getPhotoStorageKeyPrefix()) ?>';
+        const JPEG_QUALITY = 0.95;
+        const THUMBNAIL_QUALITY = 0.8;
+        const THUMBNAIL_SIDE = 240;
+        const BACKGROUND_COLOR = '#ffffff';
+        const DROPPING_CLASSES = ['ring-2', 'ring-primary', 'ring-offset-2'];
+        const MESSAGES = {
+            selectImage: '<?= $escaper->escapeJs(__('Please select an image.')) ?>',
+            searching: '<?= $escaper->escapeJs(__('Searching similar products...')) ?>',
+            tooLarge: '<?= $escaper->escapeJs(__('The image is too large.')) ?>',
+            dropImage: '<?= $escaper->escapeJs(__('Drop an image to search similar products')) ?>',
+            cannotLoad: '<?= $escaper->escapeJs(
+                __('This image cannot be loaded. Save it to your device and drop the file instead.')
+            ) ?>',
+            failed: '<?= $escaper->escapeJs(__('Something went wrong. Please try again later.')) ?>'
+        };
+
+        function draw(bitmap, maxSide) {
+            const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            context.fillStyle = BACKGROUND_COLOR;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+            return canvas;
+        }
+
+        async function prepare(file) {
+            const bitmap = await createImageBitmap(file);
+            const upload = draw(bitmap, MAX_IMAGE_SIDE);
+            const thumbnail = draw(bitmap, THUMBNAIL_SIDE).toDataURL('image/jpeg', THUMBNAIL_QUALITY);
+
+            bitmap.close();
+
+            const image = await new Promise((resolve) => upload.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+
+            return {image, thumbnail};
+        }
+
+        function savePhoto(token, thumbnail) {
+            try {
+                window.sessionStorage.setItem(PHOTO_STORAGE_KEY_PREFIX + token, thumbnail);
+            } catch (error) {
+                return;
+            }
+        }
+
+        async function upload(image) {
+            const data = new FormData();
+
+            data.append('image', image, 'image.jpg');
+            data.append('form_key', hyva.getFormKey());
+
+            const response = await fetch(SEARCH_URL, {
+                method: 'POST',
+                body: data,
+                credentials: 'same-origin',
+                headers: {'X-Requested-With': 'XMLHttpRequest'}
+            });
+            const result = await response.json().catch(() => ({}));
+
+            if (!response.ok || !result.redirectUrl || !result.token) {
+                throw new Error(result.message || MESSAGES.failed);
+            }
+
+            return result;
+        }
+
+        function getDroppedImageUrl(dataTransfer) {
+            const html = dataTransfer.getData('text/html');
+            const image = html ? new DOMParser().parseFromString(html, 'text/html').querySelector('img') : null;
+
+            return image ? image.src : dataTransfer.getData('text/uri-list').split('\n')[0].trim();
+        }
+
+        async function getDroppedImage(dataTransfer) {
+            const file = dataTransfer.files[0];
+
+            if (file) {
+                return file;
+            }
+
+            const url = getDroppedImageUrl(dataTransfer);
+
+            if (!url) {
+                throw new Error(MESSAGES.selectImage);
+            }
+
+            const response = await fetch(url, {credentials: 'omit'}).catch(() => null);
+
+            if (!response || !response.ok) {
+                throw new Error(MESSAGES.cannotLoad);
+            }
+
+            return response.blob();
+        }
+
+        function hasDraggedContent(event) {
+            const types = Array.from(event.dataTransfer.types);
+
+            return types.includes('Files') || types.includes('text/uri-list');
+        }
+
+        return {
+            busy: false,
+            message: '',
+            dragDepth: 0,
+            dropZone: null,
+
+            get idle() {
+                return !this.busy;
+            },
+
+            get hasMessage() {
+                return this.message !== '';
+            },
+
+            get captureMode() {
+                return window.matchMedia('(pointer: coarse)').matches ? 'environment' : false;
+            },
+
+            init() {
+                this.dropZone = document.getElementById('search_mini_form');
+
+                if (this.dropZone) {
+                    this.dropZone.addEventListener('dragenter', (event) => this.onDragEnter(event));
+                    this.dropZone.addEventListener('dragover', (event) => this.onDragOver(event));
+                    this.dropZone.addEventListener('dragleave', () => this.onDragLeave());
+                    this.dropZone.addEventListener('drop', (event) => this.onDrop(event));
+                }
+            },
+
+            onFileChange(event) {
+                const file = event.target.files[0];
+
+                event.target.value = '';
+
+                if (file) {
+                    this.search(file);
+                }
+            },
+
+            onDragEnter(event) {
+                if (!hasDraggedContent(event)) {
+                    return;
+                }
+
+                if (this.dragDepth++ === 0) {
+                    this.setDropping(true);
+                    this.message = MESSAGES.dropImage;
+                }
+            },
+
+            onDragOver(event) {
+                if (hasDraggedContent(event)) {
+                    event.preventDefault();
+                }
+            },
+
+            onDragLeave() {
+                if (this.dragDepth > 0 && --this.dragDepth === 0) {
+                    this.setDropping(false);
+                    this.message = '';
+                }
+            },
+
+            onDrop(event) {
+                if (!hasDraggedContent(event)) {
+                    return;
+                }
+
+                event.preventDefault();
+                this.dragDepth = 0;
+                this.setDropping(false);
+                getDroppedImage(event.dataTransfer).then(
+                    (image) => this.search(image),
+                    (error) => this.message = error.message
+                );
+            },
+
+            setDropping(dropping) {
+                DROPPING_CLASSES.forEach((name) => this.dropZone.classList.toggle(name, dropping));
+            },
+
+            async search(image) {
+                if (this.busy) {
+                    return;
+                }
+
+                if (!image.type.startsWith('image/')) {
+                    this.message = MESSAGES.selectImage;
+
+                    return;
+                }
+
+                this.busy = true;
+                this.message = MESSAGES.searching;
+
+                try {
+                    const prepared = await prepare(image);
+
+                    if (prepared.image.size > MAX_FILE_SIZE) {
+                        throw new Error(MESSAGES.tooLarge);
+                    }
+
+                    const result = await upload(prepared.image);
+
+                    savePhoto(result.token, prepared.thumbnail);
+                    window.location.assign(result.redirectUrl);
+                } catch (error) {
+                    this.busy = false;
+                    this.message = error.message;
+                }
+            }
+        };
+    }
+
+    window.addEventListener('alpine:init', () => {
+        Alpine.data('initVisualSearchForm', initVisualSearchForm);
+    }, {once: true});
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
+<div x-data="initVisualSearchForm">
+    <template x-teleport="#search_mini_form .input-group">
+        <div class="contents">
+            <label class="absolute top-1/2 right-1 -translate-y-1/2 flex items-center justify-center size-9
+                          rounded-full text-gray-600 cursor-pointer hover:bg-gray-100 hover:text-black
+                          focus-within:ring-2 focus-within:ring-primary lg:right-24"
+                   title="<?= $escaper->escapeHtmlAttr(__('Search by image')) ?>"
+            >
+                <span class="sr-only"><?= $escaper->escapeHtml(__('Search by image')) ?></span>
+                <span x-show="idle"><?= $lucideIcons->cameraHtml('', 22, 22, ['aria-hidden' => 'true']) ?></span>
+                <span x-show="busy" x-cloak>
+                    <?= $lucideIcons->loaderCircleHtml('animate-spin', 22, 22, ['aria-hidden' => 'true']) ?>
+                </span>
+                <input type="file"
+                       accept="image/*"
+                       class="sr-only"
+                       :capture="captureMode"
+                       :disabled="busy"
+                       @change="onFileChange"
+                >
+            </label>
+            <div class="absolute top-full left-0 z-10 mt-1" role="status" aria-live="polite">
+                <p class="px-3 py-2 text-sm bg-white border border-gray-300 rounded shadow"
+                   x-show="hasMessage"
+                   x-text="message"
+                   x-cloak
+                ></p>
+            </div>
+        </div>
+    </template>
+</div>
