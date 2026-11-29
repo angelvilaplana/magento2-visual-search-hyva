@@ -6,7 +6,7 @@
 
 - The camera opens on phones and the file picker on desktop, where an image can also be dragged onto the search field.
 - Results are shown on the Hyvä search result page, with the shopper photo, layered navigation, sorting and pagination.
-- Built the Hyvä way: Alpine.js components, Tailwind CSS and no RequireJS or jQuery, following the rules of the Hyvä CSP theme.
+- Built the Hyvä way: Alpine.js components, Tailwind CSS and no RequireJS or jQuery. Works with the default and the CSP Hyvä themes.
 - Only the frontend is replaced. Search, indexing, security and configuration are provided by the Visual Search module, so Luma and Hyvä store views behave the same.
 
 | Mobile | Results |
@@ -21,7 +21,7 @@
 | Hyvä Theme (`hyva-themes/magento2-theme-module`) | 1.3.14 or later |
 | PHP | 8.2 – 8.5 |
 
-Tested with Magento 2.4.9, PHP 8.5 and Hyvä Theme 1.5.5.
+Tested with Magento 2.4.9, PHP 8.5 and Hyvä Theme 1.5.5, with the default theme and with the CSP theme in strict mode (no `unsafe-inline` or `unsafe-eval` scripts).
 
 ## Installation
 
